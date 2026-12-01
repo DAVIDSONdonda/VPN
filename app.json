@@ -1,0 +1,24 @@
+{
+  "expo": {
+    "name": "Proxy Manager VPN",
+    "slug": "proxy-manager-vpn",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "dark",
+    "newArchEnabled": true,
+    "ios": {
+      "supportsTablet": false
+    },
+    "android": {
+      "package": "com.proxymanager.vpn",
+      "permissions": [
+        "INTERNET",
+        "FOREGROUND_SERVICE",
+        "FOREGROUND_SERVICE_SPECIAL_USE"
+      ]
+    },
+    "plugins": [
+      "./plugins/withLocalProxyVpn.js"
+    ]
+  }
+}
