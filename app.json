@@ -1,0 +1,16 @@
+{
+  "expo": {
+    "name": "Détection visuelle",
+    "slug": "visual-detection",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "newArchEnabled": false,
+    "plugins": [
+      "./plugins/withProxyVpn"
+    ],
+    "android": {
+      "package": "com.visualclicker.clicker"
+    }
+  }
+}

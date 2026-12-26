@@ -1,0 +1,42 @@
+workflows:
+  android-proxy-vpn:
+    name: Proxy VPN Android APK
+    max_build_duration: 60
+    instance_type: linux_x2
+    environment:
+      node: 20
+      java: 17
+    scripts:
+      - name: Install dependencies
+        script: |
+          npm install
+
+      - name: Expo prebuild (Android)
+        script: |
+          npx expo prebuild --platform android --non-interactive --clean
+
+      - name: Inject native VPN files (Kotlin)
+        script: |
+          PKG_DIR="android/app/src/main/java/com/visualclicker/clicker"
+          mkdir -p "$PKG_DIR"
+          cp ProxyVpnModule.kt "$PKG_DIR/ProxyVpnModule.kt"
+          cp ProxyVpnService.kt "$PKG_DIR/ProxyVpnService.kt"
+          cp ProxyVpnPackage.kt "$PKG_DIR/ProxyVpnPackage.kt"
+
+          if [ -f "scripts/inject-vpn.js" ]; then
+            node scripts/inject-vpn.js
+          else
+            MAIN_APP_KT="$PKG_DIR/MainApplication.kt"
+            if [ -f "$MAIN_APP_KT" ] && ! grep -q "ProxyVpnPackage" "$MAIN_APP_KT"; then
+              sed -i 's/PackageList(this).packages.apply {/PackageList(this).packages.apply {\n              add(ProxyVpnPackage())/' "$MAIN_APP_KT"
+            fi
+          fi
+
+      - name: Build Android Release APK
+        script: |
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleRelease
+
+    artifacts:
+      - android/app/build/outputs/apk/release/*.apk
