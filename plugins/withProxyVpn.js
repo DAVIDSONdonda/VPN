@@ -14,7 +14,7 @@ module.exports = function withProxyVpn(config) {
         },
       ],
     };
-    if (!manifest.queries.some((query) => JSON.stringify(query) === JSON.stringify(launcherQuery))) {
+    if (!manifest.queries.some((q) => JSON.stringify(q) === JSON.stringify(launcherQuery))) {
       manifest.queries.push(launcherQuery);
     }
 
@@ -25,13 +25,8 @@ module.exports = function withProxyVpn(config) {
       'android.permission.FOREGROUND_SERVICE_SPECIAL_USE',
       'android.permission.POST_NOTIFICATIONS',
     ];
-
     for (const perm of requiredPerms) {
-      if (
-        !manifest['uses-permission'].some(
-          (p) => p.$['android:name'] === perm
-        )
-      ) {
+      if (!manifest['uses-permission'].some((p) => p.$['android:name'] === perm)) {
         manifest['uses-permission'].push({ $: { 'android:name': perm } });
       }
     }
@@ -47,8 +42,15 @@ module.exports = function withProxyVpn(config) {
           'android:foregroundServiceType': 'specialUse',
         },
         'intent-filter': [
+          { action: [{ $: { 'android:name': 'android.net.VpnService' } }] },
+        ],
+        // Justification requise Android 14+ pour specialUse
+        property: [
           {
-            action: [{ $: { 'android:name': 'android.net.VpnService' } }],
+            $: {
+              'android:name': 'android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE',
+              'android:value': 'VPN tunnel to route selected apps through user-configured proxy servers',
+            },
           },
         ],
       });
