@@ -7,7 +7,7 @@ import android.content.Intent
 import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
-import java.nio.charset.StandardCharsets
+import java.io.File
 
 class ProxyVpnService : VpnService() {
     companion object {
@@ -18,67 +18,51 @@ class ProxyVpnService : VpnService() {
     }
 
     private var vpnInterface: ParcelFileDescriptor? = null
+    private var singBoxProcess: Process? = null
     private var tunnelStarted = false
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> { stopVpn(); return START_NOT_STICKY }
             ACTION_START -> {
-                val type = intent.getStringExtra("type") ?: "A"
-                val scheme = intent.getStringExtra("scheme") ?: "http"
-                val host = intent.getStringExtra("host") ?: ""
-                val port = intent.getIntExtra("port", 0)
-                val username = intent.getStringExtra("username") ?: ""
-                val password = intent.getStringExtra("password") ?: ""
+                val configJson = intent.getStringExtra("configJson") ?: ""
                 val packages = intent.getStringArrayListExtra("allowedPackages") ?: arrayListOf()
-                startForeground(NOTIF_ID, buildNotification("[$type] ${packages.size} app(s) via $host:$port"))
-                establishTunnel(host, port, scheme, username, password, packages)
+                startForeground(NOTIF_ID, buildNotification("${packages.size} app(s) via sing-box"))
+                if (configJson.isEmpty() || packages.isEmpty()) {
+                    stopSelf(); return START_NOT_STICKY
+                }
+                establishTunnel(configJson, packages)
             }
         }
         return START_STICKY
     }
 
-    private fun establishTunnel(
-        host: String, port: Int, scheme: String,
-        username: String, password: String,
-        allowedPackages: List<String>
-    ) {
+    private fun establishTunnel(configJson: String, allowedPackages: List<String>) {
         stopTunnelOnly()
+
         val builder = Builder()
             .setSession("ProxyVPN")
             .addAddress("10.0.0.2", 32)
             .addRoute("0.0.0.0", 0)
-            .addRoute("198.18.0.0", 15)
-            .addDnsServer("198.18.0.1")
+            .addDnsServer("10.0.0.1")
             .setMtu(1500)
-        try { builder.addAddress("fd00:1:fd00:1::2", 128); builder.addRoute("::", 0) } catch (_: Exception) { }
+        try {
+            builder.addAddress("fd00:1:fd00:1::2", 128)
+            builder.addRoute("::", 0)
+        } catch (_: Exception) { }
 
         try {
-            val valid = allowedPackages.filter { it.isNotBlank() }
-            if (valid.isNotEmpty()) {
-                for (pkg in valid) {
-                    builder.addAllowedApplication(pkg)
-                }
-            } else {
-                builder.addDisallowedApplication(packageName)
-            }
-        } catch (_: Exception) {
-            stopSelf()
-            return
-        }
+            for (pkg in allowedPackages) builder.addAllowedApplication(pkg)
+        } catch (_: Exception) { stopSelf(); return }
 
         val established = builder.establish() ?: run { stopSelf(); return }
         vpnInterface = established
 
-        val proxyScheme = if (scheme.equals("socks5", ignoreCase = true)) "socks5" else "http"
-        val credentials = if (username.isNotEmpty() || password.isNotEmpty())
-            "${percentEncode(username)}:${percentEncode(password)}@" else ""
-        val proxyUrl = "$proxyScheme://$credentials$host:$port"
+        // Écriture du config dans un fichier accessible au binaire
+        val configFile = File(filesDir, "singbox-config.json")
+        configFile.writeText(configJson)
 
-        val result = try {
-            Tun2ProxyBridge.start(proxyUrl, established.fd, 1500)
-        } catch (_: Throwable) { -1 }
-
+        val result = startSingBox(configFile.absolutePath, established.fd)
         if (result != 0) {
             stopTunnelOnly()
             stopForeground(STOP_FOREGROUND_REMOVE)
@@ -88,9 +72,66 @@ class ProxyVpnService : VpnService() {
         }
     }
 
+    /**
+     * Lance le binaire sing-box avec le fd TUN passé en argument.
+     * sing-box >= 1.9 supporte `--tun-fd <fd>` via la config `inbounds[].fd`.
+     * On injecte le fd dans la config JSON avant lancement.
+     */
+    private fun startSingBox(configPath: String, tunFd: Int): Int {
+        return try {
+            val binary = File(applicationInfo.nativeLibraryDir, "libsingbox.so")
+            if (!binary.exists()) return -2
+
+            // Injecte le fd dans la config (sing-box lit inbounds[0].fd)
+            val file = File(configPath)
+            var json = file.readText()
+            // Remplace "inet4_address": "10.0.0.2/32" par fd si nécessaire
+            // (sing-box accepte fd directement dans l'inbound tun)
+            // On ajoute "fd": <tunFd> dans le premier inbound
+            json = json.replaceFirst(
+                "\"type\": \"tun\"",
+                "\"type\": \"tun\", \"fd\": $tunFd"
+            )
+            file.writeText(json)
+
+            val pb = ProcessBuilder(
+                binary.absolutePath,
+                "run",
+                "-c", configPath
+            )
+            pb.redirectErrorStream(true)
+            val process = pb.start()
+            singBoxProcess = process
+
+            // Thread de lecture des logs (évite le blocage du buffer)
+            Thread {
+                try {
+                    process.inputStream.bufferedReader().useLines { lines ->
+                        lines.forEach { line -> android.util.Log.d("SingBox", line) }
+                    }
+                } catch (_: Exception) { }
+            }.start()
+
+            // Vérifie que le process démarre (attend 300 ms)
+            Thread.sleep(300)
+            if (!process.isAlive) {
+                val exit = process.exitValue()
+                android.util.Log.e("SingBox", "sing-box exited immediately: $exit")
+                -3
+            } else 0
+        } catch (e: Exception) {
+            android.util.Log.e("SingBox", "start failed: ${e.message}")
+            -1
+        }
+    }
+
     private fun stopTunnelOnly() {
         if (tunnelStarted) {
-            try { Tun2ProxyBridge.stop() } catch (_: Throwable) { }
+            try {
+                singBoxProcess?.destroy()
+                singBoxProcess?.waitFor()
+            } catch (_: Exception) { }
+            singBoxProcess = null
             tunnelStarted = false
         }
         vpnInterface?.close()
@@ -108,20 +149,6 @@ class ProxyVpnService : VpnService() {
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
         super.onRevoke()
-    }
-
-    private fun percentEncode(value: String): String {
-        val bytes = value.toByteArray(StandardCharsets.UTF_8)
-        val out = StringBuilder()
-        for (byte in bytes) {
-            val c = byte.toInt() and 0xff
-            val allowed = (c in 'a'.code..'z'.code) || (c in 'A'.code..'Z'.code) ||
-                    (c in '0'.code..'9'.code) || c == '-'.code || c == '.'.code ||
-                    c == '_'.code || c == '~'.code
-            if (allowed) out.append(c.toChar())
-            else out.append("%${"%02X".format(c)}")
-        }
-        return out.toString()
     }
 
     private fun buildNotification(text: String): Notification {
