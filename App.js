@@ -73,7 +73,7 @@ function buildSingBoxConfig(selectedPackages, assignments, parsedProxies) {
   outbounds.push({ type: 'direct', tag: 'direct' });
   return {
     log: { level: 'warn', timestamp: true },
-    inbounds: [{ type: 'tun', tag: 'tun-in', interface_name: 'tun0', inet4_address: '10.0.0.2/32', mtu: 1500, auto_route: false, strict_route: false, stack: 'system', sniff: true }],
+    inbounds: [{ type: 'tun', tag: 'tun-in', interface_name: 'tun0', address: ['10.0.0.2/32'], dns_address: '10.0.0.1', mtu: 1500, auto_route: true, strict_route: false }],
     outbounds,
     route: { rules, final: 'direct', auto_detect_interface: true },
   };

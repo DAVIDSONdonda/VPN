@@ -22,22 +22,6 @@ jobs:
         with:
           node-version: '20'
 
-      - name: Install dependencies
-        run: npm install
-
-      - name: Generate native Android project
-        run: npx expo prebuild --platform android --non-interactive --clean
-
-      - name: Add native VPN Kotlin files
-        shell: bash
-        run: |
-          set -euo pipefail
-          package_dir="android/app/src/main/java/com/visualclicker/clicker"
-          mkdir -p "$package_dir"
-          cp ProxyVpnModule.kt "$package_dir/ProxyVpnModule.kt"
-          cp ProxyVpnPackage.kt "$package_dir/ProxyVpnPackage.kt"
-          cp ProxyVpnService.kt "$package_dir/ProxyVpnService.kt"
-
       - name: Setup Go
         uses: actions/setup-go@v5
         with:
@@ -49,34 +33,41 @@ jobs:
         with:
           ndk-version: r28
 
-      - name: Build sing-box native binary (arm64-v8a)
+      - name: Install dependencies
+        run: npm install
+
+      - name: Generate native Android project
+        run: npx expo prebuild --platform android --non-interactive --clean
+
+      - name: Add native VPN Kotlin files
         shell: bash
-        env:
-          CGO_ENABLED: '1'
         run: |
           set -euo pipefail
-          rm -rf /tmp/sing-box
-          git clone --depth 1 https://github.com/SagerNet/sing-box.git /tmp/sing-box
+          package_dir="android/app/src/main/java/com/visualclicker/clicker"
+          mkdir -p "$package_dir" android/app/libs
+          cp ProxyVpnModule.kt "$package_dir/ProxyVpnModule.kt"
+          cp ProxyVpnPackage.kt "$package_dir/ProxyVpnPackage.kt"
+          cp ProxyVpnService.kt "$package_dir/ProxyVpnService.kt"
+
+      - name: Build sing-box libbox AAR (arm64-v8a)
+        shell: bash
+        run: |
+          set -euo pipefail
+          git clone --filter=blob:none https://github.com/SagerNet/sing-box.git /tmp/sing-box
           cd /tmp/sing-box
-
-          go install -v ./cmd/internal/build
-          export CC='aarch64-linux-android23-clang'
-          export CXX="${CC}++"
-
-          build_tags="$(cat release/DEFAULT_BUILD_TAGS_OTHERS)"
-          ldflags_shared="$(cat release/LDFLAGS)"
-          jni_dir="$GITHUB_WORKSPACE/android/app/src/main/jniLibs/arm64-v8a"
-          mkdir -p "$jni_dir"
-
-          GOOS=android GOARCH=arm64 build go build -v -trimpath \
-            -o "$jni_dir/libsingbox.so" \
-            -tags "$build_tags" \
-            -ldflags "$ldflags_shared -s -w -buildid=" \
-            ./cmd/sing-box
-
-          chmod 755 "$jni_dir/libsingbox.so"
-          file "$jni_dir/libsingbox.so"
-          ls -lh "$jni_dir/libsingbox.so"
+          git checkout 744473e946427f6558e5c8a8422d51bc171f06a8
+          export ANDROID_NDK_HOME="${ANDROID_NDK_HOME:-${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}/ndk/28.0.13004108}"
+          test -d "$ANDROID_NDK_HOME" || { echo "Android NDK introuvable: $ANDROID_NDK_HOME"; exit 1; }
+          version="$(git describe --tags --always)"
+          go tool sing-ffi build experimental/libbox/ffi.json \
+            --platform android-main \
+            --target android/arm64 \
+            --set "VERSION=$version" \
+            --set "OUT=$GITHUB_WORKSPACE/android/app/libs" \
+            --rebuild
+          test -s "$GITHUB_WORKSPACE/android/app/libs/libbox.aar"
+          unzip -l "$GITHUB_WORKSPACE/android/app/libs/libbox.aar" | grep -E 'jni/arm64-v8a/libbox.so|classes.jar'
+          ls -lh "$GITHUB_WORKSPACE/android/app/libs/libbox.aar"
 
       - name: Register native VPN package
         shell: bash

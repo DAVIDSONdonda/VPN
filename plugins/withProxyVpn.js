@@ -1,11 +1,11 @@
-const { withAndroidManifest } = require('@expo/config-plugins');
+const { withAndroidManifest, withAppBuildGradle } = require('@expo/config-plugins');
 
 module.exports = function withProxyVpn(config) {
-  return withAndroidManifest(config, (config) => {
+  config = withAndroidManifest(config, (config) => {
     const manifest = config.modResults.manifest;
     const app = manifest.application[0];
 
-    // Permet l'extraction des .so exécutables (sing-box binaire)
+    // L’AAR libbox embarque la bibliothèque native sing-box.
     app.$['android:extractNativeLibs'] = 'true';
 
     manifest.queries = manifest.queries || [];
@@ -24,6 +24,7 @@ module.exports = function withProxyVpn(config) {
     manifest['uses-permission'] = manifest['uses-permission'] || [];
     const requiredPerms = [
       'android.permission.INTERNET',
+      'android.permission.ACCESS_NETWORK_STATE',
       'android.permission.FOREGROUND_SERVICE',
       'android.permission.FOREGROUND_SERVICE_SPECIAL_USE',
       'android.permission.POST_NOTIFICATIONS',
@@ -56,4 +57,19 @@ module.exports = function withProxyVpn(config) {
 
     return config;
   });
+
+  config = withAppBuildGradle(config, (config) => {
+    const contents = config.modResults.contents;
+    const dependency = "    implementation files('libs/libbox.aar')";
+    if (!contents.includes("files('libs/libbox.aar')") && !contents.includes('files("libs/libbox.aar")')) {
+      const updated = contents.replace(/dependencies\s*\{/, (match) => `${match}\n${dependency}`);
+      if (updated === contents) {
+        throw new Error('Unable to add libbox.aar dependency: Gradle dependencies block not found');
+      }
+      config.modResults.contents = updated;
+    }
+    return config;
+  });
+
+  return config;
 };
