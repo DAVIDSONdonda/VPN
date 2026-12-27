@@ -77,6 +77,16 @@ jobs:
               <string name="launch_name_meta">Clash Meta</string>
           </resources>
           EOF
+          python3 - "$client/core/src/main/cpp/CMakeLists.txt" <<'PY'
+          import sys
+          from pathlib import Path
+          cmake = Path(sys.argv[1])
+          content = cmake.read_text()
+          begin = content.index("# 获取分支名称")
+          end = content.index("# 获取生成时间", begin)
+          content = content[:begin] + '# CI uses a detached submodule checkout; branch is metadata only.\nset(CURRENT_BRANCH "mihomo")\n\n' + content[end:]
+          cmake.write_text(content)
+          PY
           cd "$client"
           chmod +x gradlew
           ./gradlew :core:assembleMetaRelease :common:assembleMetaRelease --no-daemon --stacktrace
