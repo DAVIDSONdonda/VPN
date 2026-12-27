@@ -69,27 +69,22 @@ class ProxyVpnModule(private val reactContext: ReactApplicationContext) :
     @ReactMethod
     fun startVpn(config: ReadableMap, promise: Promise) {
         try {
+            val configJson = config.getString("configJson")?.trim().orEmpty()
             val packagesArray = config.getArray("allowedPackages")
             val packages = ArrayList<String>()
             if (packagesArray != null) {
                 for (i in 0 until packagesArray.size()) {
-                    val pkg = packagesArray.getString(i)?.trim().orEmpty()
-                    if (pkg.isNotEmpty()) packages.add(pkg)
+                    packagesArray.getString(i)?.trim()?.takeIf { it.isNotEmpty() }?.let { packages.add(it) }
                 }
             }
-            if (packages.isEmpty()) {
-                promise.reject("VPN_CONFIG_ERROR", "allowedPackages est obligatoire (au moins un package)")
+            if (configJson.isEmpty() || packages.isEmpty()) {
+                promise.reject("VPN_CONFIG_ERROR", "configJson et allowedPackages sont obligatoires")
                 return
             }
 
             val intent = Intent(reactContext, ProxyVpnService::class.java).apply {
                 action = ProxyVpnService.ACTION_START
-                putExtra("type", config.getString("type") ?: "A")
-                putExtra("scheme", config.getString("scheme") ?: "http")
-                putExtra("host", config.getString("host") ?: "")
-                putExtra("port", config.getInt("port"))
-                putExtra("username", config.getString("username") ?: "")
-                putExtra("password", config.getString("password") ?: "")
+                putExtra("configJson", configJson)
                 putStringArrayListExtra("allowedPackages", packages)
             }
             reactContext.startForegroundService(intent)
