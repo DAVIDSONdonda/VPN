@@ -37,34 +37,35 @@ jobs:
           cp ProxyVpnModule.kt "$package_dir/ProxyVpnModule.kt"
           cp ProxyVpnPackage.kt "$package_dir/ProxyVpnPackage.kt"
           cp ProxyVpnService.kt "$package_dir/ProxyVpnService.kt"
-          cp Tun2ProxyBridge.kt "$package_dir/Tun2ProxyBridge.kt"
 
       - name: Setup Rust stable
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Build tun2proxy native libraries
+      - name: Build sing-box native binary (arm64-v8a)
         shell: bash
         run: |
           set -euo pipefail
           ndk="${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT:-}}}"
           test -n "$ndk"
           llvm="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin"
-          git clone --depth 1 https://github.com/tun2proxy/tun2proxy.git /tmp/tun2proxy
-          cd /tmp/tun2proxy
+
+          git clone --depth 1 --branch v1.11.0 https://github.com/SagerNet/sing-box.git /tmp/sing-box
+          cd /tmp/sing-box
           rustup target add aarch64-linux-android
           export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$llvm/aarch64-linux-android21-clang"
           export CC_aarch64_linux_android="$llvm/aarch64-linux-android21-clang"
           export AR_aarch64_linux_android="$llvm/llvm-ar"
           export RUSTFLAGS="-C link-arg=-Wl,-z,common-page-size=16384 -C link-arg=-Wl,-z,max-page-size=16384"
-          cargo build --release --target aarch64-linux-android --lib
+
+          # Build avec tags Android (tun + package_name routing)
+          cargo build --release --target aarch64-linux-android \
+            --features "with_gvisor,with_quic,with_dhcp,with_wireguard,with_utls,with_clash_api,with_naive_outbound,with_tailscale" \
+            -p sing-box
 
           jni_dir="$GITHUB_WORKSPACE/android/app/src/main/jniLibs/arm64-v8a"
           mkdir -p "$jni_dir"
-          cp target/aarch64-linux-android/release/libtun2proxy.so "$jni_dir/libtun2proxy.so"
-          "$llvm/aarch64-linux-android21-clang" -shared -fPIC \
-            -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" \
-            "$GITHUB_WORKSPACE/tun2proxy_jni.c" \
-            -o "$jni_dir/libtun2proxyjni.so" -ldl -llog
+          cp target/aarch64-linux-android/release/sing-box "$jni_dir/libsingbox.so"
+          chmod 755 "$jni_dir/libsingbox.so"
 
       - name: Register native VPN package
         shell: bash
@@ -75,6 +76,7 @@ jobs:
           if ! grep -q 'add(ProxyVpnPackage())' "$main_app"; then
             sed -i 's/PackageList(this).packages.apply {/PackageList(this).packages.apply {\n              add(ProxyVpnPackage())/' "$main_app"
           fi
+          grep -q 'add(ProxyVpnPackage())' "$main_app" || { echo "Failed to register package"; exit 1; }
 
       - name: Build release APK
         working-directory: android
