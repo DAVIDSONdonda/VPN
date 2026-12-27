@@ -18,11 +18,8 @@ class ProxyVpnModule(private val reactContext: ReactApplicationContext) :
     @ReactMethod
     fun getInstalledApps(promise: Promise) {
         try {
-            val launcherIntent = Intent(Intent.ACTION_MAIN).apply {
-                addCategory(Intent.CATEGORY_LAUNCHER)
-            }
-            val apps = reactContext.packageManager
-                .queryIntentActivities(launcherIntent, PackageManager.MATCH_ALL)
+            val launcherIntent = Intent(Intent.ACTION_MAIN).apply { addCategory(Intent.CATEGORY_LAUNCHER) }
+            val apps = reactContext.packageManager.queryIntentActivities(launcherIntent, PackageManager.MATCH_ALL)
                 .asSequence()
                 .map { info ->
                     Arguments.createMap().apply {
@@ -37,33 +34,22 @@ class ProxyVpnModule(private val reactContext: ReactApplicationContext) :
             val result = Arguments.createArray()
             apps.forEach { result.pushMap(it) }
             promise.resolve(result)
-        } catch (e: Exception) {
-            promise.reject("APP_LIST_ERROR", e.message, e)
-        }
+        } catch (e: Exception) { promise.reject("APP_LIST_ERROR", e.message, e) }
     }
 
     @ReactMethod
     fun isPackageInstalled(packageName: String, promise: Promise) {
-        try {
-            reactContext.packageManager.getApplicationInfo(packageName, 0)
-            promise.resolve(true)
-        } catch (_: PackageManager.NameNotFoundException) {
-            promise.resolve(false)
-        } catch (e: Exception) {
-            promise.reject("PACKAGE_CHECK_ERROR", e.message, e)
-        }
+        try { reactContext.packageManager.getApplicationInfo(packageName, 0); promise.resolve(true) }
+        catch (_: PackageManager.NameNotFoundException) { promise.resolve(false) }
+        catch (e: Exception) { promise.reject("PACKAGE_CHECK_ERROR", e.message, e) }
     }
 
     @ReactMethod
     fun prepareVpn(promise: Promise) {
         val activity = reactContext.currentActivity ?: run { promise.resolve(false); return }
         val intent = VpnService.prepare(activity)
-        if (intent != null) {
-            preparePromise = promise
-            activity.startActivityForResult(intent, vpnRequestCode)
-        } else {
-            promise.resolve(true)
-        }
+        if (intent != null) { preparePromise = promise; activity.startActivityForResult(intent, vpnRequestCode) }
+        else promise.resolve(true)
     }
 
     @ReactMethod
@@ -81,7 +67,6 @@ class ProxyVpnModule(private val reactContext: ReactApplicationContext) :
                 promise.reject("VPN_CONFIG_ERROR", "configJson et allowedPackages sont obligatoires")
                 return
             }
-
             val intent = Intent(reactContext, ProxyVpnService::class.java).apply {
                 action = ProxyVpnService.ACTION_START
                 putExtra("configJson", configJson)
@@ -89,31 +74,19 @@ class ProxyVpnModule(private val reactContext: ReactApplicationContext) :
             }
             reactContext.startForegroundService(intent)
             promise.resolve(true)
-        } catch (e: Exception) {
-            promise.reject("VPN_START_ERROR", e.message, e)
-        }
+        } catch (e: Exception) { promise.reject("VPN_START_ERROR", e.message, e) }
     }
 
     @ReactMethod
     fun stopVpn(promise: Promise) {
         try {
-            reactContext.startForegroundService(
-                Intent(reactContext, ProxyVpnService::class.java).apply {
-                    action = ProxyVpnService.ACTION_STOP
-                }
-            )
+            reactContext.startForegroundService(Intent(reactContext, ProxyVpnService::class.java).apply { action = ProxyVpnService.ACTION_STOP })
             promise.resolve(true)
-        } catch (e: Exception) {
-            promise.reject("VPN_STOP_ERROR", e.message, e)
-        }
+        } catch (e: Exception) { promise.reject("VPN_STOP_ERROR", e.message, e) }
     }
 
     override fun onActivityResult(activity: Activity, requestCode: Int, resultCode: Int, data: Intent?) {
-        if (requestCode == vpnRequestCode) {
-            preparePromise?.resolve(resultCode == Activity.RESULT_OK)
-            preparePromise = null
-        }
+        if (requestCode == vpnRequestCode) { preparePromise?.resolve(resultCode == Activity.RESULT_OK); preparePromise = null }
     }
-
     override fun onNewIntent(intent: Intent) {}
 }
