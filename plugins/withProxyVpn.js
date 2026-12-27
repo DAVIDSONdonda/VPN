@@ -5,6 +5,9 @@ module.exports = function withProxyVpn(config) {
     const manifest = config.modResults.manifest;
     const app = manifest.application[0];
 
+    // Permet l'extraction des .so exécutables (sing-box binaire)
+    app.$['android:extractNativeLibs'] = 'true';
+
     manifest.queries = manifest.queries || [];
     const launcherQuery = {
       intent: [
@@ -41,18 +44,13 @@ module.exports = function withProxyVpn(config) {
           'android:exported': 'false',
           'android:foregroundServiceType': 'specialUse',
         },
-        'intent-filter': [
-          { action: [{ $: { 'android:name': 'android.net.VpnService' } }] },
-        ],
-        // Justification requise Android 14+ pour specialUse
-        property: [
-          {
-            $: {
-              'android:name': 'android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE',
-              'android:value': 'VPN tunnel to route selected apps through user-configured proxy servers',
-            },
+        'intent-filter': [{ action: [{ $: { 'android:name': 'android.net.VpnService' } }] }],
+        property: [{
+          $: {
+            'android:name': 'android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE',
+            'android:value': 'VPN tunnel to route selected apps through user-configured proxy servers',
           },
-        ],
+        }],
       });
     }
 
