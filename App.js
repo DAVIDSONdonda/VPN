@@ -45,47 +45,53 @@ function parseProxyLine(rawLine) {
   return !host || Number.isNaN(port) || port < 1 || port > 65535 ? null : { type, scheme, host, port, username, password, raw: rawLine.trim() };
 }
 
-function makeOutboundTag(pkg, proxy) {
-  const safePkg = pkg.replace(/[^a-zA-Z0-9]/g, '_');
-  return `out-${safePkg}-${proxy.host.replace(/[^a-zA-Z0-9]/g, '_')}-${proxy.port}`;
-}
-
-function buildSingBoxConfig(selectedPackages, assignments, parsedProxies) {
-  const outbounds = [];
-  const outboundTags = new Set();
+function buildMihomoConfig(selectedPackages, assignments, parsedProxies) {
+  const proxies = [];
   const rules = [];
-  let dnsOutboundTag = null;
+  const proxyNames = new Map();
   for (const pkg of selectedPackages) {
-    const idx = Number(assignments[pkg] || 0);
-    const proxy = parsedProxies.length ? parsedProxies[Math.min(Math.max(idx, 0), parsedProxies.length - 1)] : null;
+    const index = Number(assignments[pkg] || 0);
+    const proxy = parsedProxies.length ? parsedProxies[Math.min(Math.max(index, 0), parsedProxies.length - 1)] : null;
     if (!proxy) continue;
-    const tag = makeOutboundTag(pkg, proxy);
-    if (!dnsOutboundTag) dnsOutboundTag = tag;
-    if (!outboundTags.has(tag)) {
-      outboundTags.add(tag);
-      const base = { type: proxy.scheme === 'socks5' ? 'socks' : 'http', tag, server: proxy.host, server_port: proxy.port, domain_resolver: 'bootstrap' };
-      if (proxy.scheme === 'socks5') base.version = '5';
-      if (proxy.username) base.username = proxy.username;
-      if (proxy.password) base.password = proxy.password;
-      outbounds.push(base);
+    if (proxy.scheme === 'socks4') {
+      throw new Error('Mihomo ne prend pas en charge SOCKS4 ici. Utilisez HTTP, HTTPS ou SOCKS5.');
     }
-    rules.push({ package_name: [pkg], outbound: tag });
+    let name = proxyNames.get(index);
+    if (!name) {
+      name = `AppProxy-${index + 1}`;
+      proxyNames.set(index, name);
+      const entry = {
+        name,
+        type: proxy.scheme === 'socks5' ? 'socks5' : 'http',
+        server: proxy.host,
+        port: proxy.port,
+      };
+      if (proxy.scheme === 'https') entry.tls = true;
+      if (proxy.username) entry.username = proxy.username;
+      if (proxy.password) entry.password = proxy.password;
+      proxies.push(entry);
+    }
+    rules.push(`PROCESS-NAME,${pkg},${name}`);
   }
-  if (outbounds.length === 0) return null;
-  outbounds.push({ type: 'direct', tag: 'direct' });
+  if (proxies.length === 0) return null;
   return {
-    log: { level: 'warn', timestamp: true },
+    'mixed-port': 0,
+    'allow-lan': false,
+    mode: 'rule',
+    'log-level': 'warning',
+    ipv6: false,
     dns: {
-      servers: [
-        { type: 'local', tag: 'bootstrap' },
-        { type: 'https', tag: 'remote-doh', server: '1.1.1.1', server_port: 443, path: '/dns-query', detour: dnsOutboundTag },
-      ],
-      final: 'remote-doh',
-      strategy: 'ipv4_only',
+      enable: true,
+      listen: '0.0.0.0:1053',
+      'enhanced-mode': 'fake-ip',
+      'fake-ip-range': '198.18.0.1/16',
+      'default-nameserver': ['1.1.1.1', '8.8.8.8'],
+      nameserver: ['https://1.1.1.1/dns-query', 'https://8.8.8.8/dns-query'],
+      'proxy-server-nameserver': ['https://1.1.1.1/dns-query', 'https://8.8.8.8/dns-query'],
+      'respect-rules': true,
     },
-    inbounds: [{ type: 'tun', tag: 'tun-in', interface_name: 'tun0', address: ['10.0.0.2/32'], dns_mode: 'hijack', dns_address: '10.0.0.1', mtu: 1500, auto_route: true, strict_route: false }],
-    outbounds,
-    route: { rules: [{ action: 'hijack-dns' }, ...rules], final: 'direct', auto_detect_interface: true, default_domain_resolver: 'bootstrap' },
+    proxies,
+    rules: [...rules, 'MATCH,DIRECT'],
   };
 }
 
@@ -155,7 +161,9 @@ export default function App() {
     if (selectedPackages.length === 0) { Alert.alert('Application', 'Sélectionne au moins une application.'); return; }
     const missing = selectedPackages.filter((pkg) => !proxyFor(pkg));
     if (missing.length > 0) { Alert.alert('Proxy manquant', `Ces applications n'ont pas de proxy valide :\n${missing.join('\n')}`); return; }
-    const config = buildSingBoxConfig(selectedPackages, assignments, parsedProxies);
+    let config;
+    try { config = buildMihomoConfig(selectedPackages, assignments, parsedProxies); }
+    catch (e) { Alert.alert('Proxy non pris en charge', e?.message || String(e)); return; }
     if (!config) { setStatus('Aucun proxy valide pour les applications sélectionnées'); setStatusColor('#ff5050'); return; }
     setLoading(true);
     try {
@@ -197,7 +205,7 @@ export default function App() {
             <Switch value={vpnEnabled} onValueChange={toggleVpn} trackColor={{ false: '#303746', true: '#16fa4c' }} thumbColor="#fff" />
           </View>
         </View>
-        <Text style={styles.notice}>Sélectionne une ou plusieurs applications. Chacune utilise le proxy qui lui est assigné (bouton « Proxy N ») via un tunnel sing-box unique.</Text>
+        <Text style={styles.notice}>Mihomo crée un tunnel unique et applique une règle de routage distincte au proxy choisi pour chaque application sélectionnée.</Text>
         <Text style={styles.label}>Proxies (un par ligne)</Text>
         <TextInput style={styles.textarea} multiline textAlignVertical="top" autoCapitalize="none" autoCorrect={false} placeholder={'A-host:port:user:pass\nB-socks5://user:pass@host:port'} placeholderTextColor="#6b7280" value={proxyListRaw} onChangeText={updateProxyText} />
         <View style={styles.listHeader}>

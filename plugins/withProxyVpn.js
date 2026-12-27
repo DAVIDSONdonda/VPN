@@ -1,11 +1,11 @@
-const { withAndroidManifest, withAppBuildGradle } = require('@expo/config-plugins');
+const { withAndroidManifest, withAppBuildGradle, withProjectBuildGradle } = require('@expo/config-plugins');
 
 module.exports = function withProxyVpn(config) {
   config = withAndroidManifest(config, (config) => {
     const manifest = config.modResults.manifest;
     const app = manifest.application[0];
 
-    // L’AAR libbox embarque la bibliothèque native sing-box.
+    // Les AAR Mihomo contiennent le pont JNI et le noyau Go partagé.
     app.$['android:extractNativeLibs'] = 'true';
 
     manifest.queries = manifest.queries || [];
@@ -60,12 +60,27 @@ module.exports = function withProxyVpn(config) {
 
   config = withAppBuildGradle(config, (config) => {
     const contents = config.modResults.contents;
-    const dependency = "    implementation files('libs/libbox.aar')";
-    if (!contents.includes("files('libs/libbox.aar')") && !contents.includes('files("libs/libbox.aar")')) {
-      const updated = contents.replace(/dependencies\s*\{/, (match) => `${match}\n${dependency}`);
+    const dependencies = [
+      "    implementation fileTree(dir: 'libs', include: ['*.aar'])",
+      "    implementation 'androidx.core:core-ktx:1.8.0'",
+      "    implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.1'",
+      "    implementation 'org.jetbrains.kotlinx:kotlinx-serialization-json:1.3.3'",
+    ].join('\n');
+    if (!contents.includes("include: ['*.aar']")) {
+      const updated = contents.replace(/dependencies\s*\{/, (match) => `${match}\n${dependencies}`);
       if (updated === contents) {
-        throw new Error('Unable to add libbox.aar dependency: Gradle dependencies block not found');
+        throw new Error('Unable to add Mihomo dependencies: Gradle dependencies block not found');
       }
+      config.modResults.contents = updated;
+    }
+    return config;
+  });
+
+  config = withProjectBuildGradle(config, (config) => {
+    const contents = config.modResults.contents;
+    if (!contents.includes("ext.kotlinVersion = '2.1.0'")) {
+      const updated = contents.replace(/\nallprojects\s*\{/, "\next.kotlinVersion = '2.1.0'\n\nallprojects {");
+      if (updated === contents) throw new Error('Unable to align Kotlin version for the Mihomo AAR');
       config.modResults.contents = updated;
     }
     return config;

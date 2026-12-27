@@ -4,11 +4,11 @@ on: [push, workflow_dispatch]
 
 jobs:
   build-android:
-    name: Build release APK
+    name: Build release APK with Mihomo
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout
+      - name: Checkout app
         uses: actions/checkout@v4
 
       - name: Setup Java 17
@@ -41,7 +41,7 @@ jobs:
           set -o pipefail
           "$sdkmanager" --install "ndk;28.0.13004108"
 
-      - name: Install dependencies
+      - name: Install app dependencies
         run: npm install
 
       - name: Generate native Android project
@@ -57,36 +57,40 @@ jobs:
           cp ProxyVpnPackage.kt "$package_dir/ProxyVpnPackage.kt"
           cp ProxyVpnService.kt "$package_dir/ProxyVpnService.kt"
 
-      - name: Build sing-box libbox AAR (arm64-v8a)
+      - name: Build official Mihomo Android core AARs
         shell: bash
+        env:
+          ANDROID_HOME: /usr/local/lib/android/sdk
+          ANDROID_NDK_HOME: /usr/local/lib/android/sdk/ndk/28.0.13004108
         run: |
           set -euo pipefail
-          git clone --filter=blob:none https://github.com/SagerNet/sing-box.git /tmp/sing-box
-          cd /tmp/sing-box
-          git checkout 744473e946427f6558e5c8a8422d51bc171f06a8
-          export ANDROID_NDK_HOME="${ANDROID_HOME}/ndk/28.0.13004108"
-          test -f "$ANDROID_NDK_HOME/meta/platforms.json" || { echo "NDK incomplet : platforms.json absent dans $ANDROID_NDK_HOME"; exit 1; }
-          version="$(git describe --tags --always)"
-          go tool sing-ffi build experimental/libbox/ffi.json \
-            --platform android-main \
-            --target android/arm64 \
-            --set "VERSION=$version" \
-            --set "OUT=$GITHUB_WORKSPACE/android/app/libs" \
-            --rebuild
-          test -s "$GITHUB_WORKSPACE/android/app/libs/libbox.aar"
-          unzip -l "$GITHUB_WORKSPACE/android/app/libs/libbox.aar" | grep -E 'jni/arm64-v8a/libbox.so|classes.jar'
-          ls -lh "$GITHUB_WORKSPACE/android/app/libs/libbox.aar"
+          client=/tmp/ClashMetaForAndroid
+          git clone --filter=blob:none https://github.com/MetaCubeX/ClashMetaForAndroid.git "$client"
+          git -C "$client" checkout 1ab81ff2d57b75358ce18c8eaa179afbbf6428fc
+          git -C "$client" submodule update --init --depth 1
+          test -f "$client/core/src/foss/golang/go.mod"
+          cd "$client"
+          chmod +x gradlew
+          ./gradlew :core:assembleMetaRelease :common:assembleRelease --no-daemon --stacktrace
+          core_aar="$client/core/build/outputs/aar/core-meta-release.aar"
+          common_aar="$client/common/build/outputs/aar/common-release.aar"
+          test -s "$core_aar" || { find "$client/core/build/outputs/aar" -type f -maxdepth 1 -print; exit 1; }
+          test -s "$common_aar" || { find "$client/common/build/outputs/aar" -type f -maxdepth 1 -print; exit 1; }
+          cp "$core_aar" "$GITHUB_WORKSPACE/android/app/libs/mihomo-core.aar"
+          cp "$common_aar" "$GITHUB_WORKSPACE/android/app/libs/mihomo-common.aar"
+          unzip -l "$GITHUB_WORKSPACE/android/app/libs/mihomo-core.aar" | grep -E 'jni/arm64-v8a/lib(bridge|clash)\.so|classes.jar'
+          unzip -l "$GITHUB_WORKSPACE/android/app/libs/mihomo-common.aar" | grep -E 'classes.jar'
 
       - name: Register native VPN package
         shell: bash
         run: |
           set -euo pipefail
           main_app="$(find android/app/src/main/java -name MainApplication.kt -print -quit)"
-          test -n "$main_app" || { echo "MainApplication.kt not found"; exit 1; }
+          test -n "$main_app" || { echo "MainApplication.kt introuvable"; exit 1; }
           if ! grep -q 'add(ProxyVpnPackage())' "$main_app"; then
             sed -i 's/PackageList(this).packages.apply {/PackageList(this).packages.apply {\n              add(ProxyVpnPackage())/' "$main_app"
           fi
-          grep -q 'add(ProxyVpnPackage())' "$main_app" || { echo "Failed to register ProxyVpnPackage"; exit 1; }
+          grep -q 'add(ProxyVpnPackage())' "$main_app" || { echo "Échec de l'enregistrement de ProxyVpnPackage"; exit 1; }
 
       - name: Build release APK
         working-directory: android
@@ -97,7 +101,7 @@ jobs:
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: visual-detection-release-apk
+          name: visual-detection-mihomo-release-apk
           path: android/app/build/outputs/apk/release/*.apk
           if-no-files-found: error
           retention-days: 14
