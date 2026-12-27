@@ -28,11 +28,10 @@ jobs:
           go-version: '1.27.5'
           cache: false
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-
       - name: Install Android NDK
-        run: sdkmanager --install "ndk;28.0.13004108"
+        run: |
+          yes | sdkmanager --licenses >/dev/null
+          sdkmanager --install "ndk;28.0.13004108"
 
       - name: Install dependencies
         run: npm install
