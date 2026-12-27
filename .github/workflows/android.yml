@@ -39,7 +39,7 @@ jobs:
           set +o pipefail
           yes | "$sdkmanager" --licenses >/dev/null
           set -o pipefail
-          "$sdkmanager" --install "ndk;28.0.13004108"
+          "$sdkmanager" --install "ndk;28.0.13004108" "ndk;29.0.14206865"
 
       - name: Install app dependencies
         run: npm install
@@ -61,7 +61,7 @@ jobs:
         shell: bash
         env:
           ANDROID_HOME: /usr/local/lib/android/sdk
-          ANDROID_NDK_HOME: /usr/local/lib/android/sdk/ndk/28.0.13004108
+          ANDROID_NDK_HOME: /usr/local/lib/android/sdk/ndk/29.0.14206865
         run: |
           set -euo pipefail
           client=/tmp/ClashMetaForAndroid
@@ -69,6 +69,14 @@ jobs:
           git -C "$client" checkout 1ab81ff2d57b75358ce18c8eaa179afbbf6428fc
           git -C "$client" submodule update --init --depth 1
           test -f "$client/core/src/foss/golang/go.mod"
+          # The upstream common module references these app-only Meta strings when built as a standalone AAR.
+          mkdir -p "$client/common/src/main/res/values"
+          cat > "$client/common/src/main/res/values/mihomo-aar-build.xml" <<'EOF'
+          <resources>
+              <string name="application_name_meta">Clash Meta</string>
+              <string name="launch_name_meta">Clash Meta</string>
+          </resources>
+          EOF
           cd "$client"
           chmod +x gradlew
           ./gradlew :core:assembleMetaRelease :common:assembleMetaRelease --no-daemon --stacktrace
