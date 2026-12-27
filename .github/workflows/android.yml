@@ -28,10 +28,11 @@ jobs:
           go-version: '1.27.5'
           cache: false
 
-      - name: Setup Android NDK
-        uses: nttld/setup-ndk@v1
-        with:
-          ndk-version: r28
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android NDK
+        run: sdkmanager --install "ndk;28.0.13004108"
 
       - name: Install dependencies
         run: npm install
@@ -56,8 +57,8 @@ jobs:
           git clone --filter=blob:none https://github.com/SagerNet/sing-box.git /tmp/sing-box
           cd /tmp/sing-box
           git checkout 744473e946427f6558e5c8a8422d51bc171f06a8
-          export ANDROID_NDK_HOME="${ANDROID_NDK_HOME:-${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}/ndk/28.0.13004108}"
-          test -d "$ANDROID_NDK_HOME" || { echo "Android NDK introuvable: $ANDROID_NDK_HOME"; exit 1; }
+          export ANDROID_NDK_HOME="${ANDROID_HOME}/ndk/28.0.13004108"
+          test -f "$ANDROID_NDK_HOME/meta/platforms.json" || { echo "NDK incomplet : platforms.json absent dans $ANDROID_NDK_HOME"; exit 1; }
           version="$(git describe --tags --always)"
           go tool sing-ffi build experimental/libbox/ffi.json \
             --platform android-main \
