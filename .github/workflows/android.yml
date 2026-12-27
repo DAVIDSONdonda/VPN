@@ -1,4 +1,4 @@
-name: Build Android APK 
+name: Build Android APK
 
 on: [push, workflow_dispatch]
 
@@ -37,6 +37,8 @@ jobs:
           cp ProxyVpnModule.kt "$package_dir/ProxyVpnModule.kt"
           cp ProxyVpnPackage.kt "$package_dir/ProxyVpnPackage.kt"
           cp ProxyVpnService.kt "$package_dir/ProxyVpnService.kt"
+          echo "=== Native files copied ==="
+          ls -la "$package_dir"
 
       - name: Setup Rust stable
         uses: dtolnay/rust-toolchain@stable
@@ -46,43 +48,81 @@ jobs:
         run: |
           set -euo pipefail
           ndk="${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT:-}}}"
-          test -n "$ndk"
+          test -n "$ndk" || { echo "NDK not found"; exit 1; }
           llvm="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin"
 
-          git clone --depth 1 --branch v1.11.0 https://github.com/SagerNet/sing-box.git /tmp/sing-box
+          # Clone stable branch (fallback to main if stable doesn't exist)
+          git clone --depth 1 --branch stable https://github.com/SagerNet/sing-box.git /tmp/sing-box 2>/dev/null \
+            || git clone --depth 1 --branch main https://github.com/SagerNet/sing-box.git /tmp/sing-box
+
           cd /tmp/sing-box
+          echo "=== Cargo.toml locations ==="
+          find . -maxdepth 3 -name Cargo.toml -print
+
           rustup target add aarch64-linux-android
           export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$llvm/aarch64-linux-android21-clang"
           export CC_aarch64_linux_android="$llvm/aarch64-linux-android21-clang"
           export AR_aarch64_linux_android="$llvm/llvm-ar"
           export RUSTFLAGS="-C link-arg=-Wl,-z,common-page-size=16384 -C link-arg=-Wl,-z,max-page-size=16384"
 
-          # Build avec tags Android (tun + package_name routing)
+          # Build from workspace root, package name = sing-box
           cargo build --release --target aarch64-linux-android \
-            --features "with_gvisor,with_quic,with_dhcp,with_wireguard,with_utls,with_clash_api,with_naive_outbound,with_tailscale" \
-            -p sing-box
+            -p sing-box \
+            --features "with_gvisor,with_quic,with_dhcp,with_wireguard,with_utls,with_clash_api,with_naive_outbound,with_tailscale"
+
+          BIN="target/aarch64-linux-android/release/sing-box"
+          test -f "$BIN" || { echo "sing-box binary not found at $BIN"; ls -la target/aarch64-linux-android/release/; exit 1; }
+
+          echo "=== Binary info ==="
+          file "$BIN"
+          ls -lh "$BIN"
 
           jni_dir="$GITHUB_WORKSPACE/android/app/src/main/jniLibs/arm64-v8a"
           mkdir -p "$jni_dir"
-          cp target/aarch64-linux-android/release/sing-box "$jni_dir/libsingbox.so"
+          cp "$BIN" "$jni_dir/libsingbox.so"
           chmod 755 "$jni_dir/libsingbox.so"
+          echo "=== jniLibs ==="
+          ls -la "$jni_dir"
 
       - name: Register native VPN package
         shell: bash
         run: |
           set -euo pipefail
           main_app="$(find android/app/src/main/java -name MainApplication.kt -print -quit)"
-          test -n "$main_app"
+          test -n "$main_app" || { echo "MainApplication.kt not found"; exit 1; }
+          echo "MainApplication: $main_app"
           if ! grep -q 'add(ProxyVpnPackage())' "$main_app"; then
             sed -i 's/PackageList(this).packages.apply {/PackageList(this).packages.apply {\n              add(ProxyVpnPackage())/' "$main_app"
           fi
-          grep -q 'add(ProxyVpnPackage())' "$main_app" || { echo "Failed to register package"; exit 1; }
+          grep -q 'add(ProxyVpnPackage())' "$main_app" || { echo "Failed to register ProxyVpnPackage"; exit 1; }
+          echo "=== MainApplication registered ==="
+          grep -n 'ProxyVpnPackage' "$main_app"
+
+      - name: Verify native libraries are packaged
+        shell: bash
+        run: |
+          set -euo pipefail
+          jni_dir="android/app/src/main/jniLibs/arm64-v8a"
+          test -f "$jni_dir/libsingbox.so" || { echo "libsingbox.so missing"; exit 1; }
+          echo "=== jniLibs ready ==="
+          ls -la "$jni_dir"
 
       - name: Build release APK
         working-directory: android
         run: |
           chmod +x gradlew
           ./gradlew assembleRelease --no-daemon --stacktrace
+
+      - name: Verify APK contains libsingbox.so
+        shell: bash
+        run: |
+          set -euo pipefail
+          apk="$(find android/app/build/outputs/apk/release -name '*.apk' -print -quit)"
+          test -n "$apk" || { echo "APK not found"; exit 1; }
+          echo "APK: $apk"
+          unzip -l "$apk" | grep -q 'lib/arm64-v8a/libsingbox.so' \
+            || { echo "libsingbox.so NOT packaged in APK"; unzip -l "$apk" | grep 'lib/'; exit 1; }
+          echo "=== libsingbox.so packaged ==="
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
