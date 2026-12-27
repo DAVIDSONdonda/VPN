@@ -36,7 +36,9 @@ jobs:
           set -euo pipefail
           sdkmanager="$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager | sort -V | tail -n 1)"
           test -x "$sdkmanager" || { echo "sdkmanager introuvable sous $ANDROID_HOME/cmdline-tools"; exit 1; }
+          set +o pipefail
           yes | "$sdkmanager" --licenses >/dev/null
+          set -o pipefail
           "$sdkmanager" --install "ndk;28.0.13004108"
 
       - name: Install dependencies
