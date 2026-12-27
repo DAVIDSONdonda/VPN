@@ -72,6 +72,7 @@ function buildMihomoConfig(selectedPackages, assignments, parsedProxies) {
       proxies.push(entry);
     }
     rules.push(`PROCESS-NAME,${pkg},${name}`);
+    rules.push(`PROCESS-NAME-WILDCARD,${pkg}:*,${name}`);
   }
   if (proxies.length === 0) return null;
   return {
@@ -79,6 +80,7 @@ function buildMihomoConfig(selectedPackages, assignments, parsedProxies) {
     'allow-lan': false,
     mode: 'rule',
     'log-level': 'warning',
+    'find-process-mode': 'always',
     ipv6: false,
     dns: {
       enable: true,
@@ -91,7 +93,8 @@ function buildMihomoConfig(selectedPackages, assignments, parsedProxies) {
       'respect-rules': true,
     },
     proxies,
-    rules: [...rules, 'MATCH,DIRECT'],
+    // Selected apps are included in Android's VPN allow-list, so never let a missed process match leak direct.
+    rules: [...rules, 'MATCH,REJECT'],
   };
 }
 
