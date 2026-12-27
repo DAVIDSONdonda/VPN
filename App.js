@@ -54,14 +54,16 @@ function buildSingBoxConfig(selectedPackages, assignments, parsedProxies) {
   const outbounds = [];
   const outboundTags = new Set();
   const rules = [];
+  let dnsOutboundTag = null;
   for (const pkg of selectedPackages) {
     const idx = Number(assignments[pkg] || 0);
     const proxy = parsedProxies.length ? parsedProxies[Math.min(Math.max(idx, 0), parsedProxies.length - 1)] : null;
     if (!proxy) continue;
     const tag = makeOutboundTag(pkg, proxy);
+    if (!dnsOutboundTag) dnsOutboundTag = tag;
     if (!outboundTags.has(tag)) {
       outboundTags.add(tag);
-      const base = { type: proxy.scheme === 'socks5' ? 'socks' : 'http', tag, server: proxy.host, server_port: proxy.port };
+      const base = { type: proxy.scheme === 'socks5' ? 'socks' : 'http', tag, server: proxy.host, server_port: proxy.port, domain_resolver: 'bootstrap' };
       if (proxy.scheme === 'socks5') base.version = '5';
       if (proxy.username) base.username = proxy.username;
       if (proxy.password) base.password = proxy.password;
@@ -73,9 +75,17 @@ function buildSingBoxConfig(selectedPackages, assignments, parsedProxies) {
   outbounds.push({ type: 'direct', tag: 'direct' });
   return {
     log: { level: 'warn', timestamp: true },
-    inbounds: [{ type: 'tun', tag: 'tun-in', interface_name: 'tun0', address: ['10.0.0.2/32'], dns_address: '10.0.0.1', mtu: 1500, auto_route: true, strict_route: false }],
+    dns: {
+      servers: [
+        { type: 'local', tag: 'bootstrap' },
+        { type: 'https', tag: 'remote-doh', server: '1.1.1.1', server_port: 443, path: '/dns-query', detour: dnsOutboundTag },
+      ],
+      final: 'remote-doh',
+      strategy: 'ipv4_only',
+    },
+    inbounds: [{ type: 'tun', tag: 'tun-in', interface_name: 'tun0', address: ['10.0.0.2/32'], dns_mode: 'hijack', dns_address: '10.0.0.1', mtu: 1500, auto_route: true, strict_route: false }],
     outbounds,
-    route: { rules, final: 'direct', auto_detect_interface: true },
+    route: { rules: [{ action: 'hijack-dns' }, ...rules], final: 'direct', auto_detect_interface: true, default_domain_resolver: 'bootstrap' },
   };
 }
 
