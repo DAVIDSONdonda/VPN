@@ -16,8 +16,8 @@ import {
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 const { ProxyVpnBridge } = NativeModules;
-const STORAGE_KEY = '@proxy_vpn_profiles_v4';
-const LEGACY_STORAGE_KEY = '@proxy_vpn_profiles_v3';
+const STORAGE_KEY = '@proxy_vpn_profiles_v5';
+const LEGACY_STORAGE_KEY = '@proxy_vpn_profiles_v4';
 
 /* ------------------------------------------------------------------ */
 /*  Parsing d'une ligne de proxy                                       */
@@ -99,6 +99,78 @@ function parseProxyLine(rawLine) {
 }
 
 /* ------------------------------------------------------------------ */
+/*  Génération du config sing-box                                      */
+/* ------------------------------------------------------------------ */
+function makeOutboundTag(pkg, proxy) {
+  // Tag stable : package + host + port (évite les collisions si 2 apps partagent le même proxy)
+  const safePkg = pkg.replace(/[^a-zA-Z0-9]/g, '_');
+  return `out-${safePkg}-${proxy.host.replace(/[^a-zA-Z0-9]/g, '_')}-${proxy.port}`;
+}
+
+function buildSingBoxConfig(selectedPackages, assignments, parsedProxies) {
+  const outbounds = [];
+  const outboundTags = new Set();
+  const rules = [];
+
+  for (const pkg of selectedPackages) {
+    const idx = Number(assignments[pkg] || 0);
+    const proxy = parsedProxies.length
+      ? parsedProxies[Math.min(Math.max(idx, 0), parsedProxies.length - 1)]
+      : null;
+    if (!proxy) continue;
+
+    const tag = makeOutboundTag(pkg, proxy);
+    if (!outboundTags.has(tag)) {
+      outboundTags.add(tag);
+      const base = {
+        type: proxy.scheme === 'socks5' ? 'socks' : 'http',
+        tag,
+        server: proxy.host,
+        server_port: proxy.port,
+      };
+      if (proxy.scheme === 'socks5') base.version = '5';
+      if (proxy.username) base.username = proxy.username;
+      if (proxy.password) base.password = proxy.password;
+      outbounds.push(base);
+    }
+
+    rules.push({
+      package_name: [pkg],
+      outbound: tag,
+    });
+  }
+
+  if (outbounds.length === 0) {
+    return null; // rien à connecter
+  }
+
+  outbounds.push({ type: 'direct', tag: 'direct' });
+
+  return {
+    log: { level: 'warn', timestamp: true },
+    inbounds: [
+      {
+        type: 'tun',
+        tag: 'tun-in',
+        interface_name: 'tun0',
+        inet4_address: '10.0.0.2/32',
+        mtu: 1500,
+        auto_route: false,
+        strict_route: false,
+        stack: 'system',
+        sniff: true,
+      },
+    ],
+    outbounds,
+    route: {
+      rules,
+      final: 'direct',
+      auto_detect_interface: true,
+    },
+  };
+}
+
+/* ------------------------------------------------------------------ */
 /*  Composant principal                                                */
 /* ------------------------------------------------------------------ */
 export default function App() {
@@ -128,13 +200,13 @@ export default function App() {
           setAssignments(v.assignments || {});
           setSelectedPackages(Array.isArray(v.selectedPackages) ? v.selectedPackages : []);
         } else {
-          // Migration depuis v3 (activePackage unique)
+          // Migration depuis v4
           const legacy = await AsyncStorage.getItem(LEGACY_STORAGE_KEY);
           if (legacy) {
             const v = JSON.parse(legacy);
             setProxyListRaw(v.proxyListRaw || '');
             setAssignments(v.assignments || {});
-            if (v.activePackage) setSelectedPackages([v.activePackage]);
+            setSelectedPackages(Array.isArray(v.selectedPackages) ? v.selectedPackages : []);
           }
         }
       } catch (e) {
@@ -211,18 +283,19 @@ export default function App() {
       return;
     }
 
-    let chosenProxy = null;
-    let chosenPkg = null;
-    for (const pkg of selectedPackages) {
-      const p = proxyFor(pkg);
-      if (p) {
-        chosenProxy = p;
-        chosenPkg = pkg;
-        break;
-      }
+    // Vérifie que chaque app sélectionnée a un proxy valide
+    const missing = selectedPackages.filter((pkg) => !proxyFor(pkg));
+    if (missing.length > 0) {
+      Alert.alert(
+        'Proxy manquant',
+        `Ces applications n'ont pas de proxy valide :\n${missing.join('\n')}`
+      );
+      return;
     }
-    if (!chosenProxy) {
-      setStatus('Aucun proxy valide associé aux applications sélectionnées');
+
+    const config = buildSingBoxConfig(selectedPackages, assignments, parsedProxies);
+    if (!config) {
+      setStatus('Aucun proxy valide pour les applications sélectionnées');
       setStatusColor('#ff5050');
       return;
     }
@@ -233,21 +306,23 @@ export default function App() {
       if (!granted) throw new Error('Permission VPN refusée');
 
       await ProxyVpnBridge.startVpn({
-        type: chosenProxy.type,
-        scheme: chosenProxy.scheme,
-        host: chosenProxy.host,
-        port: chosenProxy.port,
-        username: chosenProxy.username,
-        password: chosenProxy.password,
+        configJson: JSON.stringify(config),
         allowedPackages: selectedPackages,
       });
 
       await persist(proxyListRaw, assignments, selectedPackages);
       setVpnEnabled(true);
-      setStatus(
-        `${selectedPackages.length} app(s) → ${chosenProxy.host}:${chosenProxy.port}`
-      );
-      setStatusColor(chosenProxy.type === 'B' ? '#a78bfa' : '#16fa4c');
+
+      // Résumé : chaque app → son proxy
+      const summary = selectedPackages
+        .map((pkg) => {
+          const p = proxyFor(pkg);
+          const label = apps.find((a) => a.packageName === pkg)?.label || pkg;
+          return `${label} → ${p.host}:${p.port}`;
+        })
+        .join(' | ');
+      setStatus(summary.length > 120 ? `${summary.slice(0, 117)}…` : summary);
+      setStatusColor('#16fa4c');
     } catch (e) {
       setVpnEnabled(false);
       setStatus(`Erreur connexion : ${e?.message || e}`);
@@ -311,8 +386,8 @@ export default function App() {
         </View>
 
         <Text style={styles.notice}>
-          Sélectionne une ou plusieurs applications. Leur trafic passera par le
-          proxy via le VPN ; les autres restent en connexion directe.
+          Sélectionne une ou plusieurs applications. Chacune utilise le proxy qui
+          lui est assigné (bouton « Proxy N ») via un tunnel sing-box unique.
         </Text>
 
         {/* Proxies */}
